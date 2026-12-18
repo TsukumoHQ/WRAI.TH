@@ -757,11 +757,12 @@ Identity + boot.
 </details>
 
 <details>
-<summary><strong>Agents</strong> --4 tools</summary>
+<summary><strong>Agents</strong> --5 tools</summary>
 
 | Tool | What it does |
 |---|---|
 | `list_agents` | All agents with status and roles |
+| `update_agent` | Change only the fields sent (reports_to, role, description, profile_slug, interest_tags, max_context_bytes); `""`/null clears one |
 | `sleep_agent` | Go idle (messages still queue) |
 | `deactivate_agent` | Leave the roster (reactivatable) |
 | `delete_agent` | Soft-delete |
@@ -935,6 +936,7 @@ Every resource exposed through MCP is also available via REST at `/api/*`. The w
 | `GET` | `/api/profiles?project=X` | List profiles |
 | `GET` | `/api/teams?project=X` | List teams |
 | `PUT` | `/api/agents/avatar` | Set/clear an agent's avatar image |
+| `PATCH` | `/api/agents/:name?project=X` | Change only the fields in the body (`reports_to`, `role`, `description`, `profile_slug`, `interest_tags`, `max_context_bytes`; optional `as`); `""`/null clears, unknown field 400, unknown agent 404 |
 | `GET` | `/api/file-locks?project=X` | Active advisory file locks |
 | `GET` | `/api/notification-rules?project=X` | List notification rules |
 | `POST` | `/api/notification-rules` | Create a notification rule |

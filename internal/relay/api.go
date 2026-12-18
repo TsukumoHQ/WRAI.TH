@@ -252,6 +252,8 @@ func (r *Relay) ServeAPI(w http.ResponseWriter, req *http.Request) {
 		r.apiSetAgentAvatar(w, req)
 	case strings.HasPrefix(path, "/agents/") && strings.HasSuffix(path, "/deactivate") && req.Method == http.MethodPost:
 		r.apiDeactivateAgent(w, req, strings.TrimSuffix(strings.TrimPrefix(path, "/agents/"), "/deactivate"))
+	case strings.HasPrefix(path, "/agents/") && req.Method == http.MethodPatch:
+		r.apiPatchAgent(w, req, strings.TrimPrefix(path, "/agents/"))
 	case strings.HasPrefix(path, "/agents/") && req.Method == http.MethodDelete:
 		r.apiDeleteAgent(w, req, strings.TrimPrefix(path, "/agents/"))
 	default:
@@ -648,22 +650,25 @@ type apiTeamRef struct {
 }
 
 type apiAgent struct {
-	Name         string       `json:"name"`
-	Role         string       `json:"role"`
-	Description  string       `json:"description"`
-	LastSeen     string       `json:"last_seen"`
-	RegisteredAt string       `json:"registered_at"`
-	Online       bool         `json:"online"`
-	ReportsTo    *string      `json:"reports_to,omitempty"`
-	Project      string       `json:"project"`
-	ProfileSlug  *string      `json:"profile_slug,omitempty"`
-	Status       string       `json:"status"`
-	IsExecutive  bool         `json:"is_executive"`
-	SessionID    *string      `json:"session_id,omitempty"`
-	AvatarURL    *string      `json:"avatar_url,omitempty"`
-	Activity     string       `json:"activity,omitempty"`
-	ActivityTool string       `json:"activity_tool,omitempty"`
-	Teams        []apiTeamRef `json:"teams,omitempty"`
+	Name         string  `json:"name"`
+	Role         string  `json:"role"`
+	Description  string  `json:"description"`
+	LastSeen     string  `json:"last_seen"`
+	RegisteredAt string  `json:"registered_at"`
+	Online       bool    `json:"online"`
+	ReportsTo    *string `json:"reports_to,omitempty"`
+	Project      string  `json:"project"`
+	ProfileSlug  *string `json:"profile_slug,omitempty"`
+	Status       string  `json:"status"`
+	IsExecutive  bool    `json:"is_executive"`
+	SessionID    *string `json:"session_id,omitempty"`
+	AvatarURL    *string `json:"avatar_url,omitempty"`
+	// InterestTags is the stored JSON array text, as models.Agent carries it.
+	InterestTags    string       `json:"interest_tags"`
+	MaxContextBytes int          `json:"max_context_bytes"`
+	Activity        string       `json:"activity,omitempty"`
+	ActivityTool    string       `json:"activity_tool,omitempty"`
+	Teams           []apiTeamRef `json:"teams,omitempty"`
 }
 
 func (r *Relay) apiGetAgents(w http.ResponseWriter, req *http.Request) {
@@ -695,19 +700,21 @@ func (r *Relay) apiGetAgents(w http.ResponseWriter, req *http.Request) {
 	for _, a := range agents {
 		key := project + ":" + a.Name
 		aa := apiAgent{
-			Name:         a.Name,
-			Role:         a.Role,
-			Description:  a.Description,
-			LastSeen:     a.LastSeen,
-			RegisteredAt: a.RegisteredAt,
-			ReportsTo:    a.ReportsTo,
-			Project:      project,
-			ProfileSlug:  a.ProfileSlug,
-			Status:       a.Status,
-			IsExecutive:  a.IsExecutive,
-			SessionID:    a.SessionID,
-			AvatarURL:    a.AvatarURL,
-			Teams:        teamsByAgent[key],
+			Name:            a.Name,
+			Role:            a.Role,
+			Description:     a.Description,
+			LastSeen:        a.LastSeen,
+			RegisteredAt:    a.RegisteredAt,
+			ReportsTo:       a.ReportsTo,
+			Project:         project,
+			ProfileSlug:     a.ProfileSlug,
+			Status:          a.Status,
+			IsExecutive:     a.IsExecutive,
+			SessionID:       a.SessionID,
+			AvatarURL:       a.AvatarURL,
+			InterestTags:    a.InterestTags,
+			MaxContextBytes: a.MaxContextBytes,
+			Teams:           teamsByAgent[key],
 		}
 		online := false
 		if t, err := time.Parse(time.RFC3339, a.LastSeen); err == nil {
@@ -825,20 +832,22 @@ func (r *Relay) apiGetAllAgents(w http.ResponseWriter) {
 			online = now.Sub(t) < 5*time.Minute
 		}
 		aa := apiAgent{
-			Name:         a.Name,
-			Role:         a.Role,
-			Description:  a.Description,
-			LastSeen:     a.LastSeen,
-			RegisteredAt: a.RegisteredAt,
-			Online:       online,
-			ReportsTo:    a.ReportsTo,
-			Project:      a.Project,
-			ProfileSlug:  a.ProfileSlug,
-			Status:       a.Status,
-			IsExecutive:  a.IsExecutive,
-			SessionID:    a.SessionID,
-			AvatarURL:    a.AvatarURL,
-			Teams:        teamsByAgent[a.Project+":"+a.Name],
+			Name:            a.Name,
+			Role:            a.Role,
+			Description:     a.Description,
+			LastSeen:        a.LastSeen,
+			RegisteredAt:    a.RegisteredAt,
+			Online:          online,
+			ReportsTo:       a.ReportsTo,
+			Project:         a.Project,
+			ProfileSlug:     a.ProfileSlug,
+			Status:          a.Status,
+			IsExecutive:     a.IsExecutive,
+			SessionID:       a.SessionID,
+			AvatarURL:       a.AvatarURL,
+			InterestTags:    a.InterestTags,
+			MaxContextBytes: a.MaxContextBytes,
+			Teams:           teamsByAgent[a.Project+":"+a.Name],
 		}
 		applyActivity(&aa, a.Project, a.Name, a.SessionID, actByAgent, actMap)
 		if aa.Activity != "" {
@@ -2528,4 +2537,57 @@ func (r *Relay) apiDeleteAgent(w http.ResponseWriter, req *http.Request, name st
 	}
 	r.Handlers.cascadeDeactivatedAgent(project, name)
 	writeJSON(w, map[string]any{"deleted": true, "agent": name})
+}
+
+// apiPatchAgent is the REST form of update_agent (task eed09e2b): PATCH
+// /api/agents/{name}?project=X with a JSON object of the fields to change.
+// Only the fields present change; "" or null clears one; an unknown field is
+// 400 and an unknown agent 404. "as" in the body names the actor for the
+// identity rule (default "user", the console), like the other REST writes.
+func (r *Relay) apiPatchAgent(w http.ResponseWriter, req *http.Request, name string) {
+	name = strings.ToLower(strings.TrimSpace(name))
+	if name == "" || strings.Contains(name, "/") {
+		jsonError(w, http.StatusNotFound, "not found")
+		return
+	}
+	var raw map[string]any
+	if err := json.NewDecoder(req.Body).Decode(&raw); err != nil || raw == nil {
+		jsonError(w, http.StatusBadRequest, "body must be a JSON object of the fields to change")
+		return
+	}
+	project := projectFromRequest(req)
+	if bp, ok := raw["project"].(string); ok && req.URL.Query().Get("project") == "" {
+		if p := NormalizeProject(bp); p != "" {
+			project = p
+		}
+	}
+	actor := "user"
+	if as, ok := raw["as"]; ok {
+		s, isStr := as.(string)
+		if !isStr {
+			jsonError(w, http.StatusBadRequest, "as must be a string")
+			return
+		}
+		if s = strings.ToLower(strings.TrimSpace(s)); s != "" {
+			actor = s
+		}
+	}
+	if r.apiIdentityRefused(w, req, actor, project) {
+		return
+	}
+	patch, changed, msg := r.Handlers.parseAgentPatch(project, name, raw, map[string]bool{"as": true, "project": true})
+	if msg != "" {
+		jsonError(w, http.StatusBadRequest, msg)
+		return
+	}
+	agent, err := r.Handlers.applyAgentPatch(project, name, patch)
+	if err != nil {
+		apiError(w, http.StatusInternalServerError, "failed to update agent", err)
+		return
+	}
+	if agent == nil {
+		jsonError(w, http.StatusNotFound, "agent not found")
+		return
+	}
+	writeJSON(w, map[string]any{"agent": agent, "changed": changed})
 }

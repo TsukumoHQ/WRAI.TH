@@ -142,7 +142,7 @@ var toolCategories = []struct{ name, summary string }{
 	{"boards", "task boards: create, list, archive, delete"},
 	{"memory", "persistent knowledge: set, get, search, list, delete, resolve_conflict, knowledge_delta, guard"},
 	{"profiles", "role archetypes: register, get, list, find by skill"},
-	{"agents", "agent lifecycle: list, is_eligible, identity_check, deactivate, delete, sleep"},
+	{"agents", "agent lifecycle: list, is_eligible, identity_check, update, deactivate, delete, sleep"},
 	{"teams", "teams + orgs: create, list, members, notify channels"},
 	{"projects", "project lifecycle: create_project, delete_project"},
 }
@@ -233,6 +233,7 @@ func (h *Handlers) toolRegistry() []registeredTool {
 		{server.ServerTool{Tool: deactivateAgentTool(), Handler: h.HandleDeactivateAgent}, "agents"},
 		{server.ServerTool{Tool: deleteAgentTool(), Handler: h.HandleDeleteAgent}, "agents"},
 		{server.ServerTool{Tool: sleepAgentTool(), Handler: h.HandleSleepAgent}, "agents"},
+		{server.ServerTool{Tool: updateAgentTool(), Handler: h.HandleUpdateAgent}, "agents"},
 
 		{server.ServerTool{Tool: createOrgTool(), Handler: h.HandleCreateOrg}, "teams"},
 		{server.ServerTool{Tool: listOrgsTool(), Handler: h.HandleListOrgs}, "teams"},
@@ -345,7 +346,7 @@ var mutatingTools = map[string]bool{
 	"set_memory": true, "delete_memory": true, "resolve_conflict": true,
 	"remember":         true,
 	"register_profile": true,
-	"deactivate_agent": true, "delete_agent": true, "sleep_agent": true,
+	"deactivate_agent": true, "delete_agent": true, "sleep_agent": true, "update_agent": true,
 	"create_org": true, "create_team": true, "add_team_member": true,
 	"remove_team_member": true, "delete_team": true, "add_notify_channel": true,
 	"create_conversation": true, "invite_to_conversation": true,

@@ -91,6 +91,7 @@ Loopback / same-host clients connect **keyless** (local `.mcp.json`, API scripts
 - `delete_project` — cascade delete project and all associated data
 
 ## Agent Lifecycle
+- `update_agent` — change only the fields sent: reports_to, role, description, profile_slug, interest_tags, max_context_bytes. Absent = kept, `""`/null = cleared (max_context_bytes 0 = default 16384). Teams, token, session are never touched. Unknown agent NOT_FOUND, unknown field INVALID_ARGUMENT.
 - `sleep_agent` — pause agent (status: sleeping, messages still queued)
 - `deactivate_agent` — permanently deactivate (re-register to restore)
 - `delete_agent` — soft-delete (hidden from UI, re-register to restore)
@@ -98,6 +99,7 @@ Loopback / same-host clients connect **keyless** (local `.mcp.json`, API scripts
 ## REST API (Web UI + scripts)
 - `GET /api/health` — status, version, uptime, db stats
 - `GET /api/projects` — list projects with stats (agents, tasks, tokens_24h)
+- `GET /api/agents?project=` — agents incl. `interest_tags`, `max_context_bytes`, teams · `PATCH /api/agents/{name}?project= {fields…, as}` — same as update_agent (400 unknown field, 404 unknown agent)
 - `GET /api/messages?project=` — recent messages; `GET /api/messages/all-projects` — fleet-wide
 - `POST /api/user-response` — send as the orchestrator `{project, to, content, reply_to}` (`to:"*"` broadcasts)
 - `GET /api/memories?project=[&scope=&agent=&tag=]` · `GET /api/memories/search?project=&q=`
