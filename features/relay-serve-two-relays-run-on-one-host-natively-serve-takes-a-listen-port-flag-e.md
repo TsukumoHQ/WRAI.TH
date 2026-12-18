@@ -4,7 +4,7 @@
 ## Branch : wraith-backend/6bf68a70-serve-port (from main)
 ## Relay task : 6bf68a70-6c14-4504-bb64-837c8cc19d20
 ## Trace : trace=2143e3a12fea14aaf1e21fc6b7ca5410
-## Status : 🔵 SUBMITTED
+## Status : 🟢 MERGED
 
 ## 1. Product Brief
 
@@ -67,23 +67,38 @@ NITS (non-blocking):
 ## 3. Files changed
 
 ```
-docs/deployment.md             |  14 +++-
- internal/cli/cli.go            |   3 +-
- internal/cli/status.go         |   6 +-
- internal/cli/update.go         |  12 +--
- internal/config/listen.go      |  64 ++++++++++++++
- internal/config/listen_test.go |  79 ++++++++++++++++++
- main.go                        |  82 +++++++++++++++---
- serve_port_test.go             | 185 +++++++++++++++++++++++++++++++++++++++++
- 8 files changed, 419 insertions(+), 26 deletions(-)
+docs/deployment.md                                 |  14 +-
+ ...st-natively-serve-takes-a-listen-port-flag-e.md |  89 ++++++++++
+ internal/cli/cli.go                                |   3 +-
+ internal/cli/status.go                             |   6 +-
+ internal/cli/update.go                             |  12 +-
+ internal/config/listen.go                          |  64 +++++++
+ internal/config/listen_test.go                     |  79 +++++++++
+ main.go                                            |  82 +++++++--
+ serve_port_test.go                                 | 185 +++++++++++++++++++++
+ 9 files changed, 508 insertions(+), 26 deletions(-)
 ```
 
 ## 4. QA Log
 
-_(no review round yet)_
+### Round 1 — ✅ APPROVED by review-6bf68a70-6c14-4504-bb64-837c8cc19d20
+- 🟢 AC1: Both the flag and RELAY_PORT bind the requested port and the /healthz 200 is observed. Mutation-tested: reverting main.go to ignore flagPort (mutation A) made TestServePortFlag fail (serve exited before .../healthz answered), and dropping RELAY_PORT from listen.go (mutation D) made TestServeRelayPortEnv fail -- so these tests genuinely pin the new behaviour. — evidence: main.go:50-59 routes `serve` to parseServeArgs -> startServer(opts.port); internal/config/listen.go:36-38 puts --port then RELAY_PORT first in the precedence list; main.go:216-217 feeds the resolved address to net.Listen. Executed: go test -tags fts5 -run 'TestServePortFlag|TestServeRelayPortEnv' . -> PASS (0.22s / 0.21s), each spawning a real child relay that answered 200 on /healthz on a free port. — test: TestServePortFlag serve_port_test.go:118 (--port) and TestServeRelayPortEnv serve_port_test.go:125 (RELAY_PORT) -- both end-to-end child-process relays, 200 on /healthz
+- 🟢 AC2: The default is pinned at the resolution level by the exact function serve calls, and the serve->ListenAddr->net.Listen wiring is proven end-to-end by TestServePortFlag. Caveat stated honestly: :8090 is not bound for real on this host (the production relay already holds it, so a test binding it would fail for an unrelated reason), and the default path differs from the end-to-end-tested path only by a constant. — evidence: internal/config/listen.go:13-15 (DefaultPort = 8090) and :48 (default return); main.go:216-217 binds exactly the address ListenAddr returns (no post-processing). Executed: go test -run 'TestListenAddr|TestServePort' ./internal/config/ -> PASS, default case yields addr 127.0.0.1:8090. — test: TestListenAddr case "default: neither set binds 127.0.0.1:8090" internal/config/listen_test.go:19 and TestServePort internal/config/listen_test.go:69
+- 🟢 AC3: Mutation-tested: discarding the SplitHostPort result (mutation B, the pre-fix code) reproduced the malformed [0.0.0.0:9002]:8090 and made TestListenAddr and TestServeFlagWinsOverEnv fail -> the malformed-bind fix is genuinely pinned. — evidence: internal/config/listen.go:29-33 splits RELAY_BIND with net.SplitHostPort and strips brackets, so host and port compose into one address. Executed by hand: RELAY_BIND=127.0.0.1:45671 -> log "listening on 127.0.0.1:45671", /healthz 200, and the /api/* Host guard followed the listen port (Host: 127.0.0.1:45671 -> 200, Host: 127.0.0.1:8090 -> 421). — test: TestListenAddr cases "RELAY_BIND with port, nothing else" internal/config/listen_test.go:29 and "RELAY_BIND with port + flag: one address" :30, plus TestServeFlagWinsOverEnv serve_port_test.go:134 (RELAY_BIND=127.0.0.1:<port> together with --port)
+- 🟢 AC4: Mutation-tested: listing RELAY_PORT before --port (mutation C) made TestServeFlagWinsOverEnv and the TestListenAddr precedence cases fail -> flag-over-env precedence is pinned, not merely asserted in prose. — evidence: internal/config/listen.go:36-44 lists --port ahead of RELAY_PORT, PORT and the RELAY_BIND port. Executed: go test -run 'TestListenAddr|TestServeFlagWinsOverEnv' -> PASS; the end-to-end test asserts the env port is NOT listening while the flag port serves /healthz. — test: TestServeFlagWinsOverEnv serve_port_test.go:134 (end-to-end: flag port answers, env port closed) and TestListenAddr cases "flag wins over RELAY_PORT" internal/config/listen_test.go:24 / "flag wins over PORT" :25
+- 🟢 AC5: Pure documentation criterion, but not untested: the exact help string is asserted by a test and the rendered output was executed and inspected. — evidence: main.go:84-103 (serveUsage) documents --port, RELAY_PORT, PORT, RELAY_BIND and default 8090 plus the precedence line; internal/cli/cli.go:111 updates the top-level usage. Executed: ./agent-relay serve --help -> exit 0, prints the flag and all three env vars; TestServeUsageDocumentsPort -> PASS. — test: TestServeUsageDocumentsPort serve_port_test.go:172 (asserts --port <port>, RELAY_PORT, PORT, RELAY_BIND, default 8090 in serveUsage)
 
 ## 5. Timeline
 
+- round 1 → **approve** (review-6bf68a70-6c14-4504-bb64-837c8cc19d20)
+- **MERGED** 6bf68a70-6c14-4504-bb64-837c8cc19d20 · wraith-backend/6bf68a70-serve-port → main (`d18287c05c80`)
+
+**Approve-with-findings (follow-up):** go build+vet clean and targeted suites green; 4 mutations (flag ignored, RELAY_BIND port unsplit, env-over-flag, RELAY_PORT dropped) each break the pinning tests, so AC1-5 are verified green; 2 warnings (relay settings panel still reports port 8090, status/update blind to serve --port) + 2 notices, none violating an AC or a codebase invariant
+
+- **warning** `internal/relay/settings_spec.go:81` — executed: relay started with `serve --port 45673` -> GET /api/settings still reports the server group entry `port` as value 8090 (source default, env_name PORT); the diff added RELAY_PORT and --port but left this spec stale, so the relay under-reports its own listen port in its settings panel
+- **warning** `internal/cli/status.go:12` — executed: relay listening on 45673 via `serve --port` -> `agent-relay status` printed "relay: running (:8090)" because status/update resolve the port from the env only (config.ServePort); a relay started with --port is invisible to status/update -- disclosed only in the code comment at internal/cli/update.go:657, absent from `serve --help` and docs/deployment.md
+- **notice** `install.sh:573` — read: the systemd unit hardcodes Environment=PORT=${PORT} (8090 by default) and never propagates RELAY_BIND, so in the systemd deployment the documented port-inside-RELAY_BIND path (lowest precedence, internal/config/listen.go:42) is shadowed by PORT -- RELAY_BIND=0.0.0.0:9000 there now silently binds :8090 instead of failing as it did before this diff
+- **notice** `serve_port_test.go:134` — coverage: no test in the diff starts a relay whose bound port comes ONLY from RELAY_BIND (end-to-end) -- AC3 is pinned at unit level by TestListenAddr plus indirectly by TestServeFlagWinsOverEnv; I closed that gap by hand: RELAY_BIND=127.0.0.1:45671 -> log "listening on 127.0.0.1:45671", /healthz 200, and the /api/* Host guard correctly pinned the listen port (Host 127.0.0.1:45671 -> 200, Host 127.0.0.1:8090 -> 421)
 
 ---
 _Auto-assembled by the niwa scribe from the Q&A gate. Task `6bf68a70-6c14-4504-bb64-837c8cc19d20`._

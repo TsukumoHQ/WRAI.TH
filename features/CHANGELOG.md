@@ -32,3 +32,19 @@ flowchart LR
     D -->|explicit| F["Full"]
 ```
 
+## [relay/serve] two relays run on one host natively: `serve` takes a listen port (flag + env), default 8090 unchanged
+
+The serve command now accepts --port flag and RELAY_PORT environment variable to set the listen port, allowing two relay instances on the same host (default 8090).
+
+```mermaid
+flowchart TD
+    Start["Resolve listen port"] --> FlagCheck{"--port set?"}
+    FlagCheck -->|yes| FlagVal["Use flag value"]
+    FlagCheck -->|no| EnvCheck{"RELAY_PORT set?"}
+    EnvCheck -->|yes| EnvVal["Use env value"]
+    EnvCheck -->|no| DefVal["Use default 8090"]
+    FlagVal --> Bind["Listen on host:port"]
+    EnvVal --> Bind
+    DefVal --> Bind
+```
+
