@@ -47,7 +47,16 @@ func main() {
 			cli.Run([]string{"help"})
 			return
 		case "serve":
-			startServer()
+			opts, err := parseServeArgs(os.Args[2:])
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "serve: %v\n\n%s", err, serveUsage)
+				os.Exit(2)
+			}
+			if opts.help {
+				fmt.Print(serveUsage)
+				return
+			}
+			startServer(opts.port)
 			return
 		case "mcp":
 			startStdioMCP()
@@ -69,7 +78,59 @@ func main() {
 	}
 
 	// No args → start server (backward compat).
-	startServer()
+	startServer("")
+}
+
+// serveUsage is `agent-relay serve --help`.
+const serveUsage = `usage: agent-relay serve [--port <port>]
+
+Start the relay server (HTTP API, /mcp, web UI).
+
+flags:
+  --port <port>   listen port (default 8090)
+
+environment:
+  RELAY_PORT      listen port when --port is not given
+  PORT            older name for RELAY_PORT (used when RELAY_PORT is unset)
+  RELAY_BIND      listen host (default 127.0.0.1); may carry a port, e.g.
+                  0.0.0.0:9000, used when none of the above is set
+  RELAY_API_KEY   required to bind a non-loopback host
+  RELAY_DB        database path (default ~/.agent-relay/relay.db); two relays
+                  on one host need two ports AND two databases
+
+Port precedence: --port > RELAY_PORT > PORT > port in RELAY_BIND > 8090.
+`
+
+type serveOptions struct {
+	port string // --port value, "" when not given
+	help bool
+}
+
+// parseServeArgs reads serve's flags: --port <n>, --port=<n>, -h/--help.
+// Anything else is an error, so a typo never starts a relay on the default port.
+func parseServeArgs(args []string) (serveOptions, error) {
+	var o serveOptions
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "-h" || a == "--help":
+			o.help = true
+		case a == "--port" || a == "-port":
+			if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") {
+				return o, errors.New("--port needs a value")
+			}
+			i++
+			o.port = args[i]
+		case strings.HasPrefix(a, "--port="):
+			o.port = strings.TrimPrefix(a, "--port=")
+			if o.port == "" {
+				return o, errors.New("--port needs a value")
+			}
+		default:
+			return o, fmt.Errorf("unknown argument %q", a)
+		}
+	}
+	return o, nil
 }
 
 // startStdioMCP runs the relay's MCP server over stdio (stdin/stdout) — the
@@ -120,7 +181,8 @@ func startStdioMCP() {
 	}
 }
 
-func startServer() {
+// startServer runs the relay. flagPort is serve's --port value ("" = not given).
+func startServer(flagPort string) {
 	logging.Setup()
 
 	cfg := config.Load()
@@ -148,14 +210,12 @@ func startServer() {
 	}
 
 	// Bind loopback-only by default. RELAY_BIND overrides the host (e.g.
-	// "0.0.0.0" to expose on the LAN); PORT overrides the port.
-	host := os.Getenv("RELAY_BIND")
-	if host == "" {
-		host = "127.0.0.1"
-	}
-	port := "8090"
-	if v := os.Getenv("PORT"); v != "" {
-		port = v
+	// "0.0.0.0" to expose on the LAN); --port, RELAY_PORT or PORT the port
+	// (config.ListenAddr has the precedence).
+	host, port, perr := config.ListenAddr(flagPort, os.Getenv)
+	if perr != nil {
+		slog.Error("cannot resolve the listen address", "err", perr)
+		os.Exit(2)
 	}
 	addr := net.JoinHostPort(host, port)
 
