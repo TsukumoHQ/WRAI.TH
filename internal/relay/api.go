@@ -2556,10 +2556,22 @@ func (r *Relay) apiPatchAgent(w http.ResponseWriter, req *http.Request, name str
 		return
 	}
 	project := projectFromRequest(req)
-	if bp, ok := raw["project"].(string); ok && req.URL.Query().Get("project") == "" {
-		if p := NormalizeProject(bp); p != "" {
-			project = p
+	// A body "project" is a routing param: present means it must name a
+	// project. A non-string, null or blank value is refused, never dropped,
+	// so the write cannot land in the default namespace the caller never
+	// named (same rule as guardRoutingParamTypes on MCP).
+	if bv, present := raw["project"]; present {
+		bp, isStr := bv.(string)
+		if !isStr || NormalizeProject(bp) == "" {
+			jsonError(w, http.StatusBadRequest, "project must be a non-empty string")
+			return
 		}
+		bp = NormalizeProject(bp)
+		if q := req.URL.Query().Get("project"); q != "" && NormalizeProject(q) != bp {
+			jsonError(w, http.StatusBadRequest, "project in the body differs from ?project=")
+			return
+		}
+		project = bp
 	}
 	actor := "user"
 	if as, ok := raw["as"]; ok {

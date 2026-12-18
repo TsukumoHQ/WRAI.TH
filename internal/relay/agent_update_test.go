@@ -230,3 +230,84 @@ func TestAPIGetAgentsExposesBudgetFields(t *testing.T) {
 		}
 	}
 }
+
+// Gate r1 finding 1: a body "project" is a routing param. Present but not a
+// usable string (number, null, blank) is 400 and nothing is written: the
+// write never falls back to the default namespace the caller never named. A
+// body project that disagrees with ?project= is 400 too.
+func TestAPIPatchAgentBodyProjectRefusedNotDropped(t *testing.T) {
+	r := testRelay(t)
+	seedFullAgent(t, r.DB)
+	def, _, err := r.DB.RegisterAgent("default", "bot-a", "default role", "", nil, nil, false, nil, "[]", 0, db.RegisterOptions{})
+	if err != nil {
+		t.Fatalf("register default bot-a: %v", err)
+	}
+	p1Before := mustAgent(t, r.DB, "bot-a")
+
+	for _, tc := range []struct{ path, body string }{
+		{"/agents/bot-a", `{"project":5,"role":"patched"}`},
+		{"/agents/bot-a", `{"project":null,"role":"patched"}`},
+		{"/agents/bot-a", `{"project":"  ","role":"patched"}`},
+		{"/agents/bot-a", `{"project":["p1"],"role":"patched"}`},
+		{"/agents/bot-a?project=default", `{"project":"p1","role":"patched"}`},
+	} {
+		w := doAPI(r, http.MethodPatch, tc.path, tc.body)
+		if w.Code != http.StatusBadRequest {
+			t.Errorf("%s %s: want 400, got %d (%s)", tc.path, tc.body, w.Code, w.Body.String())
+		}
+	}
+	if got, _ := r.DB.GetAgent("default", "bot-a"); got == nil || got.Role != def.Role {
+		t.Errorf("default-namespace bot-a was written: %+v", got)
+	}
+	if after := mustAgent(t, r.DB, "bot-a"); !reflect.DeepEqual(after, p1Before) {
+		t.Errorf("p1 bot-a was written: before %+v after %+v", p1Before, after)
+	}
+
+	// A usable body project (no ?project=, or the same one) still routes.
+	for _, path := range []string{"/agents/bot-a", "/agents/bot-a?project=P1"} {
+		w := doAPI(r, http.MethodPatch, path, `{"project":"p1","role":"patched"}`)
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s: want 200, got %d (%s)", path, w.Code, w.Body.String())
+		}
+	}
+	if got := mustAgent(t, r.DB, "bot-a"); got.Role != "patched" {
+		t.Errorf("p1 role = %q, want patched", got.Role)
+	}
+	if got, _ := r.DB.GetAgent("default", "bot-a"); got == nil || got.Role != def.Role {
+		t.Errorf("default-namespace bot-a changed by a p1 patch: %+v", got)
+	}
+}
+
+// Gate r1 finding 2: update_agent usage is attributed like sleep_agent /
+// send_message (resolveAgent: lowercased `as`, else the connection identity),
+// never to a raw mixed-case `as` or an empty bucket.
+func TestUpdateAgentTokenUsageAttributedToResolvedAgent(t *testing.T) {
+	r := testRelay(t)
+	h := r.Handlers
+	seedFullAgent(t, r.DB)
+
+	if _, err := h.HandleUpdateAgent(context.Background(), call(map[string]any{
+		"as": "Founder", "project": "p1", "name": "bot-a", "role": "r1",
+	})); err != nil {
+		t.Fatalf("update as=Founder: %v", err)
+	}
+	ctx := context.WithValue(context.Background(), agentNameKey, "lead")
+	if _, err := h.HandleUpdateAgent(ctx, call(map[string]any{
+		"project": "p1", "name": "bot-a", "role": "r2",
+	})); err != nil {
+		t.Fatalf("update from connection identity: %v", err)
+	}
+	h.Close() // flush the batched token records
+
+	rows, err := r.DB.GetTokenUsageByAgent("p1", "1970-01-01T00:00:00Z")
+	if err != nil {
+		t.Fatalf("usage: %v", err)
+	}
+	got := map[string]bool{}
+	for _, row := range rows {
+		got[row.Key] = true
+	}
+	if !got["founder"] || !got["lead"] || got["Founder"] || got[""] {
+		t.Errorf("usage buckets = %v, want founder + lead only", got)
+	}
+}

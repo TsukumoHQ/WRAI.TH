@@ -227,7 +227,9 @@ func (h *Handlers) HandleUpdateAgent(ctx context.Context, req mcp.CallToolReques
 	if agent == nil {
 		return validationError(CodeNotFound, fmt.Sprintf("agent %q not found in project %q", name, project)), nil
 	}
-	return h.resultJSONTracked(project, req.GetString("as", ""), "update_agent", map[string]any{
+	// Attribute usage like sleep_agent/send_message: lowercased `as`, else the
+	// connection identity (never a raw "" or mixed-case bucket).
+	return h.resultJSONTracked(project, resolveAgent(ctx, req), "update_agent", map[string]any{
 		"agent":   agent,
 		"changed": changed,
 	})
