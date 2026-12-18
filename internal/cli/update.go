@@ -19,6 +19,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"agent-relay/internal/config"
 )
 
 type githubRelease struct {
@@ -652,13 +654,11 @@ func envFlag(name string) bool {
 	return true
 }
 
-// servePort returns the port the relay serves on (PORT env, else the 8090
-// default — same resolution as startServer in main.go).
+// servePort returns the port the relay serves on, resolved from the
+// environment like serve does (config.ListenAddr). A relay started with an
+// explicit `serve --port` is not visible here; set RELAY_PORT for it instead.
 func servePort() string {
-	if p := strings.TrimSpace(os.Getenv("PORT")); p != "" {
-		return p
-	}
-	return "8090"
+	return config.ServePort(os.Getenv)
 }
 
 // waitPortFree blocks until nothing is listening on 127.0.0.1:port, or timeout

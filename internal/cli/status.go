@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"agent-relay/internal/config"
 	"fmt"
 	"net"
 	"os"
@@ -9,10 +10,7 @@ import (
 )
 
 func runStatus() {
-	port := "8090"
-	if v := os.Getenv("PORT"); v != "" {
-		port = v
-	}
+	port := config.ServePort(os.Getenv)
 
 	running := isListening(port)
 

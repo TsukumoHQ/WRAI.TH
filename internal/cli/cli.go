@@ -108,7 +108,8 @@ commands:
     --global                   write to ~/.claude/.mcp.json instead
     --port <port>              relay port (default: 8090)
     --host <host>              relay host (default: localhost)
-  serve                        start the relay server
+  serve [--port <port>]        start the relay server (port also RELAY_PORT/PORT;
+                               default 8090; see serve --help)
   status                       relay status & summary
   agents [-p project]          list registered agents
   inbox [-p project] <agent>   show unread messages for agent
