@@ -4,6 +4,7 @@ import (
 	"agent-relay/internal/models"
 	"database/sql"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -154,6 +155,98 @@ func (d *DB) RegisterAgent(project, name, role, description string, reportsTo, p
 	a.Status = "active"
 	a.DeactivatedAt = nil
 	return &a, true, nil
+}
+
+// DefaultMaxContextBytes is the inbox budget an agent gets when none is set
+// (the agents.max_context_bytes column default).
+const DefaultMaxContextBytes = 16384
+
+// AgentPatch is the set of fields UpdateAgent may change. A nil field was
+// absent from the request and keeps its stored value. A non-nil empty value
+// clears the field: reports_to/profile_slug "" -> NULL, role/description "" ->
+// "", interest_tags "" -> "[]", max_context_bytes 0 -> DefaultMaxContextBytes.
+// Values reach this layer already validated and normalised by the handler.
+type AgentPatch struct {
+	ReportsTo       *string
+	Role            *string
+	Description     *string
+	ProfileSlug     *string
+	InterestTags    *string
+	MaxContextBytes *int
+}
+
+// Empty reports whether the patch names no field at all.
+func (p AgentPatch) Empty() bool {
+	return p.ReportsTo == nil && p.Role == nil && p.Description == nil &&
+		p.ProfileSlug == nil && p.InterestTags == nil && p.MaxContextBytes == nil
+}
+
+// UpdateAgent writes only the fields present in p onto an existing agent, in
+// ONE statement on the single writer, and returns the row as stored after the
+// write. Every other column (teams, token, session_id, is_executive, is_service,
+// status, last_seen …) is untouched: unlike RegisterAgent this is not a respawn.
+// A missing or tombstoned (status='deleted') agent returns (nil, nil).
+func (d *DB) UpdateAgent(project, name string, p AgentPatch) (*models.Agent, error) {
+	var sets []string
+	var args []any
+	nullable := func(s *string) any {
+		if *s == "" {
+			return nil
+		}
+		return *s
+	}
+	if p.ReportsTo != nil {
+		sets, args = append(sets, "reports_to = ?"), append(args, nullable(p.ReportsTo))
+	}
+	if p.Role != nil {
+		sets, args = append(sets, "role = ?"), append(args, *p.Role)
+	}
+	if p.Description != nil {
+		sets, args = append(sets, "description = ?"), append(args, *p.Description)
+	}
+	if p.ProfileSlug != nil {
+		sets, args = append(sets, "profile_slug = ?"), append(args, nullable(p.ProfileSlug))
+	}
+	if p.InterestTags != nil {
+		tags := *p.InterestTags
+		if tags == "" {
+			tags = "[]"
+		}
+		sets, args = append(sets, "interest_tags = ?"), append(args, tags)
+	}
+	if p.MaxContextBytes != nil {
+		n := *p.MaxContextBytes
+		if n <= 0 {
+			n = DefaultMaxContextBytes
+		}
+		sets, args = append(sets, "max_context_bytes = ?"), append(args, n)
+	}
+	if len(sets) == 0 {
+		return d.getLiveAgent(project, name)
+	}
+	args = append(args, name, project)
+	res, err := d.writerExec(
+		"UPDATE agents SET "+strings.Join(sets, ", ")+" WHERE name = ? AND project = ? AND status != 'deleted'",
+		args...,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("update agent: %w", err)
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return nil, fmt.Errorf("update agent: %w", err)
+	} else if n == 0 {
+		return nil, nil
+	}
+	return d.getLiveAgent(project, name)
+}
+
+// getLiveAgent is GetAgent minus tombstoned rows.
+func (d *DB) getLiveAgent(project, name string) (*models.Agent, error) {
+	a, err := d.GetAgent(project, name)
+	if err != nil || a == nil || a.Status == "deleted" {
+		return nil, err
+	}
+	return a, nil
 }
 
 func (d *DB) TouchAgent(project, name string) error {

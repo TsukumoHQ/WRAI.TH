@@ -463,15 +463,25 @@ func (h *Handlers) HandleSleepAgent(ctx context.Context, req mcp.CallToolRequest
 // project known and not the agent's own (a same-project manager is a plain
 // name). Returns the normalized value, or the refusal.
 func (h *Handlers) validateQualifiedReportsTo(raw, ownProject string) (string, *mcp.CallToolResult) {
+	q, msg := h.qualifyReportsTo(raw, ownProject)
+	if msg != "" {
+		return "", validationError(CodeInvalidArgument, msg)
+	}
+	return q, nil
+}
+
+// qualifyReportsTo is validateQualifiedReportsTo for callers that are not MCP
+// tools (the REST PATCH shares it): it returns the message instead of a result.
+func (h *Handlers) qualifyReportsTo(raw, ownProject string) (string, string) {
 	name, project, ok := splitQualifiedAgent(raw)
 	if !ok {
-		return "", validationError(CodeInvalidArgument, fmt.Sprintf("reports_to %q: a cross-project manager is name@project (e.g. cto@synergix-dev)", raw))
+		return "", fmt.Sprintf("reports_to %q: a cross-project manager is name@project (e.g. cto@synergix-dev)", raw)
 	}
 	if project == ownProject {
-		return "", validationError(CodeInvalidArgument, fmt.Sprintf("reports_to %q names this project: use the plain name %q", raw, name))
+		return "", fmt.Sprintf("reports_to %q names this project: use the plain name %q", raw, name)
 	}
 	if known, err := h.db.GetProject(project); err != nil || known == nil {
-		return "", validationError(CodeInvalidArgument, fmt.Sprintf("reports_to %q: unknown project %q", raw, project))
+		return "", fmt.Sprintf("reports_to %q: unknown project %q", raw, project)
 	}
-	return name + "@" + project, nil
+	return name + "@" + project, ""
 }
