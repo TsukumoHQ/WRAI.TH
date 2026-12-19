@@ -916,8 +916,8 @@ Every resource exposed through MCP is also available via REST at `/api/*`. The w
 | `GET` | `/api/projects` | List all projects with agent/task/message stats |
 | `GET` | `/api/projects/:name` | Single project details |
 | `PATCH` | `/api/projects/:name` | Update project (planet_type, description) |
-| `GET` | `/api/agents?project=X` | Agents for a project |
-| `GET` | `/api/agents/all` | All agents across projects |
+| `GET` | `/api/agents?project=X` | Agents for a project, with `interest_tags` (stored JSON text) and `max_context_bytes` |
+| `GET` | `/api/agents/all` | All agents across projects, with the same fields |
 | `GET` | `/api/org?project=X` | Full org tree (hierarchy) |
 | `GET` | `/api/messages/latest?project=X` | Latest messages |
 | `GET` | `/api/messages/all?project=X` | All messages for a project |

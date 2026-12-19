@@ -5,6 +5,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Versions follow 
 
 ## [Unreleased]
 
+### Documentation
+- The README endpoint table names `interest_tags` and `max_context_bytes` on the `GET /api/agents` and `GET /api/agents/all` rows.
+
 ## [1.27.0] — 2026-12-19
 
 Change one field of an agent without wiping the others:
@@ -20,7 +23,7 @@ This release holds 2 changes since v1.26.0, release-notes commits excluded. Ther
 - MCP tool `update_agent` (category `agents`) and REST `PATCH /api/agents/{name}?project=<p>`. The patchable fields are `reports_to`, `role`, `description`, `profile_slug`, `interest_tags` and `max_context_bytes` (5a5c933).
   - A field you leave out is kept. `""` or `null` clears it: `reports_to` and `profile_slug` become unset, `role` and `description` empty, `interest_tags` `[]`, and `max_context_bytes` goes back to the default.
   - An unknown field, an empty body or a bad value is refused with 400 (`INVALID_ARGUMENT` over MCP) and nothing is written. An unknown or deleted agent is 404 (`NOT_FOUND`).
-  - `reports_to` follows the same rules as in `register_agent`: a plain name, or `name@project` for a manager in another project. An agent cannot report to itself.
+  - `reports_to` takes the same forms as in `register_agent`: a plain name, or `name@project` for a manager in another project. `update_agent` also refuses an agent that reports to itself; `register_agent` does not check this.
   - Over MCP the identity rule is the same as for `register_profile`. Over REST, `as` in the body names the caller (default `user`) and is checked like on the other REST writes. A `project` in the body must be a non-empty string that matches `?project=`, or the call is refused; it never falls back to the default project.
 - `GET /api/agents` and `GET /api/agents/all` return `interest_tags` (the stored JSON text, e.g. `["go","sqlite"]`) and `max_context_bytes` (5a5c933). The MCP `list_agents` table does not show them; read them over REST.
 - `agent-relay serve --port <n>` and the `RELAY_PORT` env set the listen port. Precedence: `--port` > `RELAY_PORT` > `PORT` > a port inside `RELAY_BIND` > 8090. A port outside 1–65535 stops the relay with exit code 2 and names where the value came from. `agent-relay serve --help` documents the flag, the env and the precedence (d18287c).
@@ -34,7 +37,7 @@ This release holds 2 changes since v1.26.0, release-notes commits excluded. Ther
 
 ### Documentation
 - `docs/deployment.md` explains `--port` and `RELAY_PORT`: two relays on one host need two ports and two `RELAY_DB` files, because the serve lock refuses a shared database (d18287c).
-- README and the relay skill's tools reference list `update_agent`, the `PATCH /api/agents/{name}` route and the new `GET /api/agents` fields (5a5c933).
+- README and the relay skill's tools reference list `update_agent` and the `PATCH /api/agents/{name}` route. The tools reference also lists the new `GET /api/agents` fields (5a5c933).
 
 ### Upgrade notes
 - **No schema change.** An existing database works as is, and a downgrade to v1.26.0 needs nothing either.
