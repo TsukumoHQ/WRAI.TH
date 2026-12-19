@@ -22,21 +22,31 @@ This release holds 2 changes since v1.26.0, release-notes commits excluded. Ther
   - An unknown field, an empty body or a bad value is refused with 400 (`INVALID_ARGUMENT` over MCP) and nothing is written. An unknown or deleted agent is 404 (`NOT_FOUND`).
   - `reports_to` follows the same rules as in `register_agent`: a plain name, or `name@project` for a manager in another project. An agent cannot report to itself.
   - Over MCP the identity rule is the same as for `register_profile`. Over REST, `as` in the body names the caller (default `user`) and is checked like on the other REST writes. A `project` in the body must be a non-empty string that matches `?project=`, or the call is refused; it never falls back to the default project.
-- `GET /api/agents` and `GET /api/agents/all` return `interest_tags` (the stored JSON text, as `list_agents` returns it) and `max_context_bytes` (5a5c933).
+- `GET /api/agents` and `GET /api/agents/all` return `interest_tags` (the stored JSON text, e.g. `["go","sqlite"]`) and `max_context_bytes` (5a5c933). The MCP `list_agents` table does not show them; read them over REST.
 - `agent-relay serve --port <n>` and the `RELAY_PORT` env set the listen port. Precedence: `--port` > `RELAY_PORT` > `PORT` > a port inside `RELAY_BIND` > 8090. A port outside 1–65535 stops the relay with exit code 2 and names where the value came from. `agent-relay serve --help` documents the flag, the env and the precedence (d18287c).
 
 ### Changed
 - `agent-relay serve` with an unknown argument now exits with code 2 instead of ignoring it, so a typo no longer starts a relay on the default port (d18287c).
 - `agent-relay status` and `agent-relay update` read the port the same way as `serve`, `RELAY_PORT` included (d18287c).
-- `docs/deployment.md`: two relays on one host need two ports and two `RELAY_DB` files. The serve lock refuses a shared database (d18287c).
 
 ### Fixed
 - `RELAY_BIND` with a port in it (`0.0.0.0:9000`) now binds that port. Before, the relay built an address it could not bind (`[0.0.0.0:9000]:8090`) and failed to start (d18287c).
+
+### Documentation
+- `docs/deployment.md` explains `--port` and `RELAY_PORT`: two relays on one host need two ports and two `RELAY_DB` files, because the serve lock refuses a shared database (d18287c).
+- README and the relay skill's tools reference list `update_agent`, the `PATCH /api/agents/{name}` route and the new `GET /api/agents` fields (5a5c933).
+
+### Upgrade notes
+- **No schema change.** An existing database works as is, and a downgrade to v1.26.0 needs nothing either.
+- **`agent-relay serve` refuses unknown arguments.** A service file or script that passes anything other than `--port <n>` or `--help` to `serve` now stops with exit code 2. Remove the extra argument.
+- **New tool `update_agent`** in the `agents` category. `register_agent` is unchanged: it still rewrites the fields it is given, so use `update_agent` to change one field of a live agent.
 
 ### Known issues
 - A relay started with `serve --port` (flag only, no env) is not seen by `agent-relay status` and `agent-relay update`, which read the port from the environment. Set `RELAY_PORT` in the service environment instead.
 - The settings panel still shows port 8090 for a relay that listens on `--port` or `RELAY_PORT`. This only affects what is displayed.
 - The systemd unit written by `install.sh` sets `PORT`, which wins over a port inside `RELAY_BIND`. Under that unit, set `PORT` or `RELAY_PORT` to change the port.
+
+Full diff: https://github.com/TsukumoHQ/WRAI.TH/compare/v1.26.0...v1.27.0
 
 ## [1.26.0] — 2026-11-11
 
