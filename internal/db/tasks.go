@@ -712,6 +712,13 @@ func (d *DB) claimTask(taskID, agentName, project string, force bool) (*models.T
 	if err := d.checkWIP(taskID, agentName, project, force, true); err != nil {
 		return nil, err
 	}
+	task, err := d.GetTask(taskID, project)
+	if err != nil {
+		return nil, err
+	}
+	if startedMirrorFreeFor(task, agentName) {
+		return d.claimStartedMirror(task, agentName)
+	}
 	return d.transitionTask(taskID, agentName, project, "accepted", nil, nil)
 }
 

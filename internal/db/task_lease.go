@@ -319,6 +319,48 @@ func (d *DB) ReleaseTask(taskID, agent, project string) (*models.Task, error) {
 	return fresh, nil
 }
 
+// startedMirrorFreeFor reports whether agent may claim task although it is
+// already in-progress: a Linear mirror with nobody on it (the issue was dragged
+// to In Progress in Linear), routed to agent. Linear's own assignee is a person
+// and does not count as a holder.
+func startedMirrorFreeFor(task *models.Task, agent string) bool {
+	return task != nil && task.Source == "linear" && task.Status == "in-progress" &&
+		strVal(task.LeaseHolder) == "" && strVal(task.AssignedTo) == "" &&
+		task.ProfileSlug != "" && strings.EqualFold(agent, task.ProfileSlug)
+}
+
+// claimStartedMirror grants agent the lease of a mirror startedMirrorFreeFor
+// accepted. The task stays in-progress: going back to accepted would contradict
+// Linear. The write lands only if nobody took the task since it was read.
+func (d *DB) claimStartedMirror(task *models.Task, agent string) (*models.Task, error) {
+	at := time.Now().UTC()
+	now, expires := at.Format(memoryTimeFmt), at.Add(DefaultLeaseTTL).Format(memoryTimeFmt)
+	res, err := d.writerExec(
+		`UPDATE tasks SET assigned_to = ?, claimed_by = ?, accepted_at = ?, claimed_at = ?,
+		   started_at = COALESCE(started_at, ?), lease_holder = ?, lease_expires_at = ?,
+		   lease_heartbeat_at = ?, last_activity_at = ?, lease_generation = lease_generation + 1
+		 WHERE id = ? AND project = ? AND status = 'in-progress' AND lease_generation = ?
+		   AND COALESCE(lease_holder,'') = '' AND COALESCE(assigned_to,'') = ''`,
+		agent, agent, now, now, now, agent, expires, now, now,
+		task.ID, task.Project, task.LeaseGeneration,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("claim started mirror: %w", err)
+	}
+	if n, raErr := res.RowsAffected(); raErr == nil && n == 0 {
+		return nil, newTaskError(CodeTaskStateConflict,
+			"task %s changed before claim by %q could apply", task.ID, agent)
+	}
+	fresh, err := d.GetTask(task.ID, task.Project)
+	if err != nil {
+		return nil, fmt.Errorf("claim started mirror: reload: %w", err)
+	}
+	if fresh == nil {
+		return nil, newTaskError(CodeTaskNotFound, "task not found: %s", task.ID)
+	}
+	return fresh, nil
+}
+
 // auditLeaseTransfer records a lease change to the durable audit trail. Best
 // effort: a failed audit write must never block the transfer it describes.
 func (d *DB) auditLeaseTransfer(project, taskID, actor string, t *models.LeaseTransfer) {

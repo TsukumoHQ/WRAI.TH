@@ -117,9 +117,14 @@ func (d *DB) UpsertLinearMirror(s LinearMirrorSeed) (taskID string, created bool
 
 	if existing != nil {
 		// Update the Linear zone only — overlay columns are left untouched.
+		// A claim writes nothing to Linear, so an issue still unstarted there
+		// does not take a claimed task back to pending. Decided in the UPDATE:
+		// the claim may land after the read above.
 		_, err = d.writerExec(
 			`UPDATE tasks SET
-			   title=?, description=?, priority=?, status=?, source='linear',
+			   title=?, description=?, priority=?, source='linear',
+			   status=CASE WHEN ?='pending' AND status='accepted' AND COALESCE(lease_holder,'')<>''
+			     THEN status ELSE ? END,
 			   linear_key=?, external_url=?, points=?, labels=?, linear_state=?,
 			   assignee=?, cycle_id=?, cycle_name=?, cycle_start=?, cycle_end=?,
 			   linear_project_id=COALESCE(?, linear_project_id),
@@ -128,7 +133,7 @@ func (d *DB) UpsertLinearMirror(s LinearMirrorSeed) (taskID string, created bool
 			   profile_slug=COALESCE(NULLIF(?, ''), profile_slug),
 			   goal=?, acceptance_criteria=?, dod=?
 			 WHERE id=? AND project=?`,
-			s.Title, s.Description, s.Priority, s.Status,
+			s.Title, s.Description, s.Priority, s.Status, s.Status,
 			s.LinearKey, s.ExternalURL, s.Points, s.Labels, s.LinearState,
 			s.Assignee, s.CycleID, s.CycleName, s.CycleStart, s.CycleEnd,
 			s.LinearProjectID,
@@ -146,7 +151,8 @@ func (d *DB) UpsertLinearMirror(s LinearMirrorSeed) (taskID string, created bool
 		// last_activity_at at created_at, so a freshly dispatched task read as
 		// instantly stale. Bump it on any status transition, mirroring the
 		// agent-side reset-on-activity (transitionTask).
-		if existing.Status != s.Status {
+		keptClaim := s.Status == "pending" && existing.Status == "accepted" && strVal(existing.LeaseHolder) != ""
+		if existing.Status != s.Status && !keptClaim {
 			_, _ = d.writerExec("UPDATE tasks SET last_activity_at = ? WHERE id = ?", now, existing.ID)
 		}
 		return existing.ID, false, nil

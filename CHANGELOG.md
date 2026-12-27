@@ -5,6 +5,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Versions follow 
 
 ## [Unreleased]
 
+### Fixed
+- A Linear ticket dragged to In Progress can now be claimed. `claim_task` gives the lease to the agent the ticket is routed to, the task stays `in-progress`, and that agent can then submit and complete it. Before, the claim was refused with `TASK_STATE_CONFLICT` and nobody could finish the ticket. Another agent is still refused, and native tasks are unchanged.
+- A Linear ticket that is claimed but not started yet stays claimed. The next read of Linear no longer sends it back to `pending`.
+
 ## [1.27.0] — 2026-12-19
 
 Change one field of an agent without wiping the others:
