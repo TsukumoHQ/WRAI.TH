@@ -690,8 +690,13 @@ func (h *Handlers) HandleStartTask(ctx context.Context, req mcp.CallToolRequest)
 
 	// start_task from pending is an implicit claim: it gets a claim stamp.
 	fromPending := false
-	if prev, _ := h.db.GetTask(taskID, project); prev != nil && prev.Status == "pending" {
-		fromPending = true
+	if prev, _ := h.db.GetTask(taskID, project); prev != nil {
+		// Claiming a Linear ticket dragged to In Progress already starts it, so
+		// its holder may well start it again: nothing left to do.
+		if prev.Source == "linear" && prev.Status == "in-progress" && prev.LeaseHolder != nil && strings.EqualFold(*prev.LeaseHolder, agent) {
+			return h.resultJSONTracked(project, agent, "start_task", prev)
+		}
+		fromPending = prev.Status == "pending"
 	}
 	task, err := h.db.StartTask(taskID, agent, project)
 	if err != nil {

@@ -53,6 +53,10 @@ type LinearMirrorSeed struct {
 	Goal               string
 	AcceptanceCriteria string // json array; defaults to "[]"
 	Dod                string
+
+	// ReadAt is when the read of the issue began (a poll) or the webhook was
+	// sent. Zero: now.
+	ReadAt time.Time
 }
 
 // GetTaskByLinearIssueID returns the mirror row for a Linear issue id, or
@@ -75,10 +79,32 @@ func (d *DB) GetTaskByLinearIssueID(project, linearIssueID string) (*models.Task
 	return &t, nil
 }
 
-// UpsertLinearMirror writes the Linear zone of a mirror row keyed by
+// LinearSync is what SyncLinearMirror did with one read of an issue.
+type LinearSync struct {
+	TaskID  string
+	Created bool
+	// Moved: Linear shows a move not taken into account yet (first sight
+	// included), or gave the row another status (a lifted refusal).
+	Moved bool
+	// Stale: the read began before the last relay change of the task, or before
+	// our last write to Linear, so its state was not taken into account.
+	Stale bool
+	// Unpushed: Linear still shows the state from before a write of ours that
+	// was never confirmed; Status is to be written there again.
+	Unpushed bool
+	Status   string // relay status after the sync
+}
+
+// UpsertLinearMirror is SyncLinearMirror for callers that only need the row.
+func (d *DB) UpsertLinearMirror(s LinearMirrorSeed) (taskID string, created bool, err error) {
+	sync, err := d.SyncLinearMirror(s)
+	return sync.TaskID, sync.Created, err
+}
+
+// SyncLinearMirror writes the Linear zone of a mirror row keyed by
 // linear_issue_id. It NEVER touches the relay overlay (claimed_by, in_review_at,
-// done_at, blocked_periods) — Linear is SSOT for content only. Returns the
-// stable relay task id (created on first sight, preserved afterwards).
+// done_at, blocked_periods) — Linear is SSOT for content only. The relay task id
+// is created on first sight and preserved afterwards.
 //
 // Source is forced to 'linear'. On first insert a UUID is minted; on update the
 // existing row's id is reused so overlay/temporal state survives.
@@ -88,9 +114,14 @@ func (d *DB) GetTaskByLinearIssueID(project, linearIssueID string) (*models.Task
 // unroutable. The UPDATE only overwrites with a non-empty slug, so a later relay
 // reassignment (transitionTask recomputing profile_slug from the new assignee) is
 // never clobbered by a content re-sync.
-func (d *DB) UpsertLinearMirror(s LinearMirrorSeed) (taskID string, created bool, err error) {
+//
+// The status follows Linear only when the issue moved there: linear_state is the
+// last state taken into account, and a read that says the same again changes
+// nothing (d3e03000). A stale read leaves linear_state alone, so the next read
+// decides.
+func (d *DB) SyncLinearMirror(s LinearMirrorSeed) (LinearSync, error) {
 	if s.LinearIssueID == "" {
-		return "", false, fmt.Errorf("upsert linear mirror: empty linear_issue_id")
+		return LinearSync{}, fmt.Errorf("upsert linear mirror: empty linear_issue_id")
 	}
 	if s.Project == "" {
 		s.Project = "default"
@@ -110,52 +141,17 @@ func (d *DB) UpsertLinearMirror(s LinearMirrorSeed) (taskID string, created bool
 
 	existing, err := d.GetTaskByLinearIssueID(s.Project, s.LinearIssueID)
 	if err != nil {
-		return "", false, err
+		return LinearSync{}, err
 	}
 
 	now := time.Now().UTC().Format(memoryTimeFmt)
+	readAt := now
+	if !s.ReadAt.IsZero() {
+		readAt = s.ReadAt.UTC().Format(memoryTimeFmt)
+	}
 
 	if existing != nil {
-		// Update the Linear zone only — overlay columns are left untouched.
-		// A claim writes nothing to Linear, so an issue still unstarted there
-		// does not take a claimed task back to pending. Decided in the UPDATE:
-		// the claim may land after the read above.
-		_, err = d.writerExec(
-			`UPDATE tasks SET
-			   title=?, description=?, priority=?, source='linear',
-			   status=CASE WHEN ?='pending' AND status='accepted' AND COALESCE(lease_holder,'')<>''
-			     THEN status ELSE ? END,
-			   linear_key=?, external_url=?, points=?, labels=?, linear_state=?,
-			   assignee=?, cycle_id=?, cycle_name=?, cycle_start=?, cycle_end=?,
-			   linear_project_id=COALESCE(?, linear_project_id),
-			   linear_secondary=?,
-			   parent_task_id=COALESCE(?, parent_task_id),
-			   profile_slug=COALESCE(NULLIF(?, ''), profile_slug),
-			   goal=?, acceptance_criteria=?, dod=?
-			 WHERE id=? AND project=?`,
-			s.Title, s.Description, s.Priority, s.Status, s.Status,
-			s.LinearKey, s.ExternalURL, s.Points, s.Labels, s.LinearState,
-			s.Assignee, s.CycleID, s.CycleName, s.CycleStart, s.CycleEnd,
-			s.LinearProjectID,
-			s.Secondary,
-			s.ParentTaskID,
-			s.ProfileSlug,
-			s.Goal, s.AcceptanceCriteria, s.Dod,
-			existing.ID, s.Project,
-		)
-		if err != nil {
-			return "", false, fmt.Errorf("update linear mirror: %w", err)
-		}
-		// A Linear-driven status CHANGE is activity — the dispatch (Todo→In
-		// Progress) is the OPPOSITE of stale, but the mirror update alone left
-		// last_activity_at at created_at, so a freshly dispatched task read as
-		// instantly stale. Bump it on any status transition, mirroring the
-		// agent-side reset-on-activity (transitionTask).
-		keptClaim := s.Status == "pending" && existing.Status == "accepted" && strVal(existing.LeaseHolder) != ""
-		if existing.Status != s.Status && !keptClaim {
-			_, _ = d.writerExec("UPDATE tasks SET last_activity_at = ? WHERE id = ?", now, existing.ID)
-		}
-		return existing.ID, false, nil
+		return d.updateLinearMirror(existing.ID, s, readAt)
 	}
 
 	id := uuid.New().String()
@@ -168,13 +164,130 @@ func (d *DB) UpsertLinearMirror(s LinearMirrorSeed) (taskID string, created bool
 		 VALUES (?, ?, 'linear', ?, ?, ?, ?, ?, ?, 'linear', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?, ?)`,
 		id, s.ProfileSlug, s.Title, s.Description, s.Priority, s.Status, s.Project, now,
 		s.LinearIssueID, s.LinearKey, s.ExternalURL, s.Points, s.Labels, s.LinearState, s.Assignee,
-		s.CycleID, s.CycleName, s.CycleStart, s.CycleEnd, s.ParentTaskID, s.LinearProjectID, s.Secondary, now,
+		s.CycleID, s.CycleName, s.CycleStart, s.CycleEnd, s.ParentTaskID, s.LinearProjectID, s.Secondary, readAt,
 		s.Goal, s.AcceptanceCriteria, s.Dod,
 	)
 	if err != nil {
-		return "", false, fmt.Errorf("insert linear mirror: %w", err)
+		return LinearSync{}, fmt.Errorf("insert linear mirror: %w", err)
 	}
-	return id, true, nil
+	return LinearSync{TaskID: id, Created: true, Moved: true, Status: s.Status}, nil
+}
+
+// updateLinearMirror is SyncLinearMirror on an existing row. The row is read and
+// written in one writer transaction: a claim or a submission lands before it or
+// after it, never in between.
+func (d *DB) updateLinearMirror(taskID string, s LinearMirrorSeed, readAt string) (LinearSync, error) {
+	tx, err := d.beginWriterTx()
+	if err != nil {
+		return LinearSync{}, fmt.Errorf("update linear mirror: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var status, holder, activeAt, pushedAt string
+	var state sql.NullString
+	var unpushed bool
+	if err := tx.QueryRow(
+		`SELECT status, COALESCE(lease_holder,''), COALESCE(last_activity_at,''),
+		   COALESCE(linear_pushed_at,''), linear_state, linear_unpushed
+		 FROM tasks WHERE id=? AND project=?`, taskID, s.Project,
+	).Scan(&status, &holder, &activeAt, &pushedAt, &state, &unpushed); err != nil {
+		return LinearSync{}, fmt.Errorf("read linear mirror: %w", err)
+	}
+
+	stale := readAt < activeAt || readAt < pushedAt
+	sameState := s.LinearState != nil && state.Valid && *s.LinearState == state.String
+	// Closed in Linear, and a refusal lifted, count whenever they were read.
+	follow := s.Status == "done" || s.Status == "cancelled" || status == "refused"
+	if !stale {
+		follow = follow || !sameState || s.Status == "refused" || (status == "accepted" && holder == "")
+	}
+
+	sync := LinearSync{TaskID: taskID, Stale: stale, Status: status}
+	if follow {
+		state = sql.NullString{String: strVal(s.LinearState), Valid: s.LinearState != nil}
+		unpushed = false // the move made in Linear wins over our unwritten status
+		// A claim writes nothing to Linear, so an issue still unstarted there
+		// does not take a claimed task back to pending.
+		if s.Status != "pending" || status != "accepted" || holder == "" {
+			sync.Status = s.Status
+		}
+		sync.Moved = !sameState || sync.Status != status
+	}
+	sync.Unpushed = unpushed && !stale
+	// A Linear-driven status CHANGE is activity: without it a freshly dispatched
+	// task (Todo→In Progress) read as instantly stale.
+	if sync.Status != status {
+		activeAt = max(activeAt, readAt)
+	}
+
+	// The Linear zone only — overlay columns are left untouched.
+	if _, err := tx.Exec(
+		`UPDATE tasks SET
+		   title=?, description=?, priority=?, source='linear', status=?,
+		   linear_key=?, external_url=?, points=?, labels=?, linear_state=?, linear_unpushed=?,
+		   assignee=?, cycle_id=?, cycle_name=?, cycle_start=?, cycle_end=?,
+		   linear_project_id=COALESCE(?, linear_project_id),
+		   linear_secondary=?,
+		   parent_task_id=COALESCE(?, parent_task_id),
+		   profile_slug=COALESCE(NULLIF(?, ''), profile_slug),
+		   goal=?, acceptance_criteria=?, dod=?, last_activity_at=NULLIF(?, '')
+		 WHERE id=? AND project=?`,
+		s.Title, s.Description, s.Priority, sync.Status,
+		s.LinearKey, s.ExternalURL, s.Points, s.Labels, state, unpushed,
+		s.Assignee, s.CycleID, s.CycleName, s.CycleStart, s.CycleEnd,
+		s.LinearProjectID,
+		s.Secondary,
+		s.ParentTaskID,
+		s.ProfileSlug,
+		s.Goal, s.AcceptanceCriteria, s.Dod, activeAt,
+		taskID, s.Project,
+	); err != nil {
+		return LinearSync{}, fmt.Errorf("update linear mirror: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return LinearSync{}, fmt.Errorf("update linear mirror: %w", err)
+	}
+	return sync, nil
+}
+
+// LinkLinearParent records the parent task of a mirror, and nothing else.
+func (d *DB) LinkLinearParent(project, linearIssueID, parentTaskID string) error {
+	if _, err := d.writerExec(
+		"UPDATE tasks SET parent_task_id = ? WHERE linear_issue_id = ? AND project = ?",
+		parentTaskID, linearIssueID, project,
+	); err != nil {
+		return fmt.Errorf("link linear parent: %w", err)
+	}
+	return nil
+}
+
+// LinearPushStarted records that a write of the issue's state is on its way.
+// Until LinearPushConfirmed, a read that still shows the old state asks for it
+// again (LinearSync.Unpushed), after a relay restart too.
+func (d *DB) LinearPushStarted(linearIssueID string) error {
+	if _, err := d.writerExec(
+		"UPDATE tasks SET linear_unpushed = 1 WHERE linear_issue_id = ? AND source = 'linear' AND linear_secondary = 0",
+		linearIssueID,
+	); err != nil {
+		return fmt.Errorf("linear push started: %w", err)
+	}
+	return nil
+}
+
+// LinearPushConfirmed records that Linear took status, and shows state from now
+// on ("" when the team has no state for it and the issue did not move). A task
+// that has moved on since still has its own status to write.
+func (d *DB) LinearPushConfirmed(linearIssueID, status, state string) error {
+	now := time.Now().UTC().Format(memoryTimeFmt)
+	if _, err := d.writerExec(
+		`UPDATE tasks SET linear_pushed_at = ?, linear_unpushed = (status <> ?),
+		   linear_state = COALESCE(NULLIF(?, ''), linear_state)
+		 WHERE linear_issue_id = ? AND source = 'linear' AND linear_secondary = 0`,
+		now, status, state, linearIssueID,
+	); err != nil {
+		return fmt.Errorf("linear push confirmed: %w", err)
+	}
+	return nil
 }
 
 // ListBackfillTasks returns native relay tasks eligible for relay→Linear

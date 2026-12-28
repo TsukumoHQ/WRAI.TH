@@ -331,7 +331,7 @@ func startedMirrorFreeFor(task *models.Task, agent string) bool {
 
 // claimStartedMirror grants agent the lease of a mirror startedMirrorFreeFor
 // accepted. The task stays in-progress: going back to accepted would contradict
-// Linear. The write lands only if nobody took the task since it was read.
+// Linear. The write lands only if nobody is on the task when it is made.
 func (d *DB) claimStartedMirror(task *models.Task, agent string) (*models.Task, error) {
 	at := time.Now().UTC()
 	now, expires := at.Format(memoryTimeFmt), at.Add(DefaultLeaseTTL).Format(memoryTimeFmt)
@@ -339,10 +339,10 @@ func (d *DB) claimStartedMirror(task *models.Task, agent string) (*models.Task, 
 		`UPDATE tasks SET assigned_to = ?, claimed_by = ?, accepted_at = ?, claimed_at = ?,
 		   started_at = COALESCE(started_at, ?), lease_holder = ?, lease_expires_at = ?,
 		   lease_heartbeat_at = ?, last_activity_at = ?, lease_generation = lease_generation + 1
-		 WHERE id = ? AND project = ? AND status = 'in-progress' AND lease_generation = ?
+		 WHERE id = ? AND project = ? AND status = 'in-progress'
 		   AND COALESCE(lease_holder,'') = '' AND COALESCE(assigned_to,'') = ''`,
 		agent, agent, now, now, now, agent, expires, now, now,
-		task.ID, task.Project, task.LeaseGeneration,
+		task.ID, task.Project,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("claim started mirror: %w", err)

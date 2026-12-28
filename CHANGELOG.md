@@ -8,6 +8,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Versions follow 
 ### Fixed
 - A Linear ticket dragged to In Progress can now be claimed. `claim_task` gives the lease to the agent the ticket is routed to, the task stays `in-progress`, and that agent can then submit and complete it. Before, the claim was refused with `TASK_STATE_CONFLICT` and nobody could finish the ticket. Another agent is still refused, and native tasks are unchanged.
 - A Linear ticket that is claimed but not started yet stays claimed. The next read of Linear no longer sends it back to `pending`.
+- A late read of Linear no longer takes a task backwards. A task that was started or submitted keeps its status, its holder and its lease while Linear still shows the state from before, and nobody is woken a second time. A move made by hand in Linear still counts, also after a relay restart or once a park is lifted.
+- A status the relay could not write to Linear is written again by a later poll, also after a relay restart. Before, the next poll gave the task its old status back.
+- `start_task` by the agent that already holds a Linear ticket in progress returns the task instead of `invalid transition: in-progress → in-progress`.
+- `tasks` gets two columns, `linear_pushed_at` and `linear_unpushed`, added at startup. An older relay ignores them.
 
 ## [1.27.0] — 2026-12-19
 

@@ -21,6 +21,7 @@ func (c *Connector) ReconcileCycle(_ string) (int, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), reconcileTimeout)
 	defer cancel()
 
+	readAt := time.Now() // before the read: whatever changes from here on is newer
 	issues, err := c.gql.openTeamIssues(ctx, c.teamKey)
 	if err != nil {
 		return 0, err
@@ -65,6 +66,7 @@ func (c *Connector) ReconcileCycle(_ string) (int, error) {
 		for i, project := range c.projectsFor(iss) {
 			primary := i == 0
 			seed := c.seedFromIssue(iss, project, primary)
+			seed.ReadAt = readAt
 			prior, _ := c.db.GetTaskByLinearIssueID(seed.Project, iss.ID)
 			requireTicket := c.db.ProjectRequiresTypedTicket(seed.Project)
 
@@ -88,12 +90,19 @@ func (c *Connector) ReconcileCycle(_ string) (int, error) {
 
 			parked := c.parkedHold(&seed, prior, iss, primary)
 			holdDeploying(&seed, prior)
-			taskID, _, err := c.db.UpsertLinearMirror(seed)
+			sync, err := c.db.SyncLinearMirror(seed)
 			if err != nil {
 				log.Printf("[linear] reconcile upsert %s (%s): %v", iss.ID, project, err)
 				continue
 			}
+			taskID := sync.TaskID
 			upserted++
+			// Our own write never got there: make it again, without its comment.
+			if sync.Unpushed && !parked {
+				if err := c.PushStatus(iss.ID, sync.Status, ""); err != nil {
+					log.Printf("[linear] reconcile push %s %s: %v", sync.Status, iss.ID, err)
+				}
+			}
 			if iss.parentLinearID() != "" && seed.ParentTaskID == nil {
 				hasParent = true
 			}
@@ -119,7 +128,10 @@ func (c *Connector) ReconcileCycle(_ string) (int, error) {
 			// (visible on the board), just never launches an agent on work with no
 			// goal/AC/DoD. The loud refusal comment is the webhook's job (the poll
 			// would re-comment every cycle); here we stay silent and simply hold.
-			if c.onEvent != nil && !parked &&
+			//
+			// sync.Moved: only a move seen in Linear launches, never a read that
+			// repeats a state already taken into account or a stale one.
+			if c.onEvent != nil && !parked && sync.Moved &&
 				iss.State != nil && iss.State.Type == "started" && !looksLikeReview(iss.State.Name) && !looksLikeDeploying(iss.State.Name) &&
 				(prior == nil || !isTerminalOrActive(prior.Status)) &&
 				(!requireTicket || len(parseTicket(iss.Description).missing) == 0) {
@@ -139,7 +151,10 @@ func (c *Connector) ReconcileCycle(_ string) (int, error) {
 				if seed.ParentTaskID == nil {
 					continue
 				}
-				_, _, _ = c.db.UpsertLinearMirror(seed)
+				// The link only: this raw seed knows no park and no refusal.
+				if err := c.db.LinkLinearParent(project, iss.ID, *seed.ParentTaskID); err != nil {
+					log.Printf("[linear] reconcile %s (%s): %v", iss.ID, project, err)
+				}
 			}
 		}
 	}
@@ -166,7 +181,9 @@ func (c *Connector) parkedHold(seed *db.LinearMirrorSeed, prior *models.Task, is
 		return false
 	}
 	if closedStatus(iss.State) == "" {
-		seed.Status = prior.Status
+		// The state is not taken into account either: a move made during the
+		// park counts once it is lifted.
+		seed.Status, seed.LinearState = prior.Status, prior.LinearState
 	}
 	if primary && iss.State != nil && iss.State.Type == "started" {
 		if reason, ok, err := c.db.ClaimParkNotice(seed.Project, prior.ID); err == nil && ok {

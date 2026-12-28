@@ -172,6 +172,9 @@ func (c *Connector) Ingest(payload []byte, sig string) ([]connector.TaskEvent, e
 	for i, project := range c.projectsFor(iss) {
 		primary := i == 0
 		seed := c.seedFromIssue(iss, project, primary)
+		if env.WebhookTimestamp > 0 {
+			seed.ReadAt = time.UnixMilli(env.WebhookTimestamp)
+		}
 		if strings.EqualFold(env.Action, "remove") {
 			// Issue deleted/archived in Linear — mark the mirror cancelled, keep history.
 			seed.Status = "cancelled"
@@ -222,10 +225,11 @@ func (c *Connector) Ingest(payload []byte, sig string) ([]connector.TaskEvent, e
 			parked = c.parkedHold(&seed, prior, iss, primary)
 			holdDeploying(&seed, prior)
 		}
-		taskID, _, err := c.db.UpsertLinearMirror(seed)
+		sync, err := c.db.SyncLinearMirror(seed)
 		if err != nil {
 			return nil, err
 		}
+		taskID := sync.TaskID
 
 		// Done echo (the one inbound exception that touches the overlay): when the
 		// issue lands in a completed-type state, stamp done_at/completed_at.
@@ -241,7 +245,9 @@ func (c *Connector) Ingest(payload []byte, sig string) ([]connector.TaskEvent, e
 		// Typed-ticket gate, symmetric with the reconcile poll: a mirror already
 		// in flight is never retro-refused above, so without this a ticket whose
 		// AC parsed to '[]' still launched an agent (W4).
-		if !parked && c.shouldDispatch(env, iss) &&
+		// A stale webhook launches nothing: if Linear still shows the move, the
+		// next poll applies it and launches.
+		if !parked && !sync.Stale && c.shouldDispatch(env, iss) &&
 			(!c.db.ProjectRequiresTypedTicket(seed.Project) || len(parseTicket(iss.Description).missing) == 0) {
 			events = append(events, c.dispatchEvent(taskID, iss.Title, c.dispatchTarget(iss), seed))
 		}

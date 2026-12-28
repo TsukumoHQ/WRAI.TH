@@ -1054,6 +1054,11 @@ func migrate(conn *sql.DB) error {
 		// existing single-target mirror (and every native task) reads as primary —
 		// back-compat, byte-identical write-back behavior pre-fan-out.
 		"linear_secondary": "INTEGER NOT NULL DEFAULT 0",
+		// Our own writes to Linear (d3e03000): when the last one was confirmed,
+		// and whether the current status is still to be written there. DEFAULT 0:
+		// nothing is written again for the rows of an older database.
+		"linear_pushed_at": "TEXT",
+		"linear_unpushed":  "INTEGER NOT NULL DEFAULT 0",
 		// priority already exists on the base table.
 
 		// --- Execution overlay (relay-owned, auto-stamped temporal trail) ---

@@ -3,6 +3,7 @@ package linear
 import (
 	"context"
 	"fmt"
+	"log"
 	"time"
 )
 
@@ -42,10 +43,15 @@ func (c *Connector) PushStatus(linearIssueID, status, comment string) error {
 		return c.Comment(linearIssueID, comment)
 	}
 
+	if err := c.db.LinearPushStarted(linearIssueID); err != nil {
+		log.Printf("[linear] %s: %v", linearIssueID, err)
+	}
+
 	ctx, cancel := context.WithTimeout(context.Background(), writerTimeout)
 	defer cancel()
 
 	stateID := ""
+	states, statesErr := c.statesList(ctx)
 	if status == "in-review" {
 		// Fast path + honors a directly-cached review state.
 		if id, err := c.ensureReviewState(ctx); err == nil {
@@ -53,22 +59,27 @@ func (c *Connector) PushStatus(linearIssueID, status, comment string) error {
 		}
 	}
 	if stateID == "" {
-		if states, err := c.statesList(ctx); err == nil {
-			stateID = resolveStateID(status, states)
-		}
+		stateID = resolveStateID(status, states)
 	}
 
-	if stateID != "" {
+	switch {
+	case stateID != "":
 		if err := c.retry(ctx, func() error { return c.gql.issueUpdateState(ctx, linearIssueID, stateID) }); err != nil {
 			c.writerFailures.Add(1)
 			c.db.LogLinearSync(linearIssueID, status, "error", "issueUpdate: "+err.Error())
 			return fmt.Errorf("issueUpdate %s: %w", status, err)
 		}
 		c.db.LogLinearSync(linearIssueID, status, "ok", "")
-	} else {
+		c.pushConfirmed(linearIssueID, status, stateName(stateID, states))
+	case statesErr != nil:
+		// Unknown, not absent: say nothing in Linear, the next poll tries again.
+		c.writerFailures.Add(1)
+		c.db.LogLinearSync(linearIssueID, status, "error", "workflow states: "+statesErr.Error())
+	default:
 		// No mappable Linear state — fall back to a comment so the status change
 		// is at least recorded, without lying about the issue's state.
 		c.db.LogLinearSync(linearIssueID, status, "skip", "no matching Linear state")
+		c.pushConfirmed(linearIssueID, status, "")
 		if comment == "" {
 			comment = fmt.Sprintf("relay: status → %s (no matching Linear state)", status)
 			if status == "deploying" {
@@ -86,7 +97,28 @@ func (c *Connector) PushStatus(linearIssueID, status, comment string) error {
 		}
 		c.db.LogLinearSync(linearIssueID, "comment", "ok", "")
 	}
+	if stateID == "" && statesErr != nil {
+		return fmt.Errorf("workflow states %s: %w", status, statesErr)
+	}
 	return nil
+}
+
+// pushConfirmed records the write of a status Linear answered. Best-effort: a
+// write left unrecorded is made again by the next poll.
+func (c *Connector) pushConfirmed(linearIssueID, status, state string) {
+	if err := c.db.LinearPushConfirmed(linearIssueID, status, state); err != nil {
+		log.Printf("[linear] %s: %v", linearIssueID, err)
+	}
+}
+
+// stateName is the name of a workflow state, "" when it is not in states.
+func stateName(id string, states []stateInfo) string {
+	for _, s := range states {
+		if s.ID == id {
+			return s.Name
+		}
+	}
+	return ""
 }
 
 // Comment posts a standalone comment to a Linear issue (no state change).
