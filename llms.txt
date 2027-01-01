@@ -23,7 +23,7 @@ wrai.th is the orchestration layer of a three-part suite for running AI coding a
 production, built by [tsukumo](https://tsukumo.ch):
 - wrai.th — orchestration (run and coordinate agent fleets).
 - [trovex](https://trovex.dev) — context (serve agents the one canonical doc per query; ~60% fewer tokens per lookup).
-- [yoru](https://yoru.sh) — observability (session receipts of what each agent did).
+- [yoru](https://github.com/TsukumoHQ/yoru) — observability (session receipts of what each agent did).
 
 tsukumo is a developer studio and AI consultancy that runs these tools in production:
 https://tsukumo.ch

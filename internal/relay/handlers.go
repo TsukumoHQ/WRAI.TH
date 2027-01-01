@@ -847,7 +847,7 @@ func buildOnboardingPrompt(name, description, cwd string, interactive, linearMod
 	b.WriteString("## Optional — the rest of the suite\n\n")
 	b.WriteString("wrai.th is the **orchestration** layer of a four-part OSS suite for running AI coding agents in production. The fleet you just stood up gets sharper with the others installed — propose them to the user:\n\n")
 	b.WriteString("- **[trovex](https://trovex.dev)** — *context*: serve agents the one canonical doc per query instead of rereading the repo (~60% fewer tokens per lookup). Pairs with the memories you stored in Phase 4.\n")
-	b.WriteString("- **[yoru](https://yoru.sh)** — *observability*: session receipts of what each agent actually did. Pairs with the activity hooks from Phase 1.\n")
+	b.WriteString("- **[yoru](https://github.com/TsukumoHQ/yoru)** — *observability*: session receipts of what each agent actually did. Pairs with the activity hooks from Phase 1.\n")
 	b.WriteString("- **[dokan](https://github.com/TsukumoHQ/dokan)** — *deterministic execution*: run the agent's settled, repeatable work as scripts in clean containers — no model in the loop, no token burn.\n\n")
 	b.WriteString("Each ships its own `install.sh`; point the user at the repo for the current one-liner. They're independent — install only what the project needs.\n\n")
 

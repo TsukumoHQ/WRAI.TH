@@ -69,7 +69,7 @@ jobs:
             *trovex)  BRAND="trovex";  SLUG="trovex"; COLOR=1098629;  SITE="https://trovex.dev"; INSTALL="uv tool upgrade trovex" ;;
             *dokan)   BRAND="dokan";   SLUG="dokan";  COLOR=440020;   SITE="https://github.com/${REPO}"; INSTALL="dokan update" ;;
             *WRAI.TH) BRAND="wrai.th"; SLUG="wraith"; COLOR=7236594;  SITE="https://wrai.th"; INSTALL="agent-relay update" ;;
-            *yoru)    BRAND="yoru";    SLUG="yoru";   COLOR=16096779; SITE="https://yoru.sh"; INSTALL="yoru update" ;;
+            *yoru)    BRAND="yoru";    SLUG="yoru";   COLOR=16096779; SITE="https://github.com/TsukumoHQ/yoru"; INSTALL="yoru update" ;;
             *)        BRAND="${REPO##*/}"; SLUG="${REPO##*/}"; COLOR=5793266; SITE="https://github.com/${REPO}"; INSTALL="see release notes" ;;
           esac
           LOGO="${LOGO_BASE}/${SLUG}/social-avatar/avatar-400.png"

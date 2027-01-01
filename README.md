@@ -1060,7 +1060,7 @@ wrai.th is the **orchestration** layer of a four-part suite for running AI codin
 
 - **wrai.th** — orchestration: run and coordinate a fleet of agents (this repo).
 - **[trovex](https://trovex.dev)** — context: serve agents the one canonical doc per query instead of rereading the repo (~60% fewer tokens per lookup).
-- **[yoru](https://yoru.sh)** — observability: session receipts of what each agent actually did.
+- **[yoru](https://github.com/TsukumoHQ/yoru)** — observability: session receipts of what each agent actually did.
 - **[dokan](https://github.com/TsukumoHQ/dokan)** — deterministic execution: run the agent's settled, repeatable work as scripts in clean containers, no model in the loop, no token burn.
 
 Built and run in production by [tsukumo](https://tsukumo.ch), a developer studio and AI consultancy.
